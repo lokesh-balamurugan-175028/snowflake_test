@@ -80,7 +80,7 @@ jobs:
     name: validate
     needs: resolve
     if: needs.resolve.outputs.skip != 'true'
-    runs-on: EDH_Runner
+    runs-on: ubuntu-latest
     environment: ${{ needs.resolve.outputs.env }}
     concurrency:
       group: ci-schema-${{ needs.resolve.outputs.env }}

@@ -59,7 +59,7 @@ jobs:
 
   revert:
     needs: resolve
-    runs-on: EDH_Runner
+    runs-on: ubuntu-latest
     environment: ${{ needs.resolve.outputs.env }}
     concurrency:
       group: revert-${{ needs.resolve.outputs.env }}
