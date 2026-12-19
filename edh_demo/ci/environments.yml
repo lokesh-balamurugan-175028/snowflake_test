@@ -32,7 +32,7 @@ audit:
 
 environments:
   dev:
-    branch: main
+    branch: edh-dev
     deploy: auto
     snowflake:
       database: EDH
