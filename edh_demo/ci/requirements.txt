@@ -1,0 +1,6 @@
+# Pinned so CI, deploy and revert run the same versions.
+# dbt-snowflake brings the Snowflake connector that audit.py uses.
+# Confirm the adapter release that pairs with dbt-core before upgrading.
+dbt-core==1.12.8
+dbt-snowflake==1.12.5
+pyyaml==6.0.2

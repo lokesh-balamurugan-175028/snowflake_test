@@ -1,0 +1,18 @@
+# dbt profile used by CI, deploy and revert runs on the runner.
+# Replace "edh" with the profile name set in dbt_project.yml.
+# Holds no credentials and no environment names. Every value comes from an
+# environment variable that the workflow sets from ci/environments.yml and the
+# GitHub Environment secrets. Developers keep their own profile in ~/.dbt/.
+edh:
+  target: default
+  outputs:
+    default:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
+      user: "{{ env_var('SNOWFLAKE_USER') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE') }}"
+      schema: "{{ env_var('SNOWFLAKE_SCHEMA') }}"
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH') }}"
+      threads: 4

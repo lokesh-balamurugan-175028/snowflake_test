@@ -1,0 +1,166 @@
+# CI: runs after a reviewer approves a PR.
+# Tests the PR merged onto its target branch. Builds only modified models, empty,
+# in that environment's CI schema. Every run writes an audit row.
+# Branch protection: require the status check named "validate".
+#
+# The branch list below must match the branches in ci/environments.yml.
+# Trim it to the environments you use. A review on any other branch is ignored.
+
+name: CI
+
+on:
+  pull_request_review:
+    types: [ submitted ]
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  resolve:
+    if: github.event.review.state == 'approved'
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.resolve.outputs.skip }}
+      env: ${{ steps.resolve.outputs.env }}
+      config: ${{ steps.resolve.outputs.config }}
+    steps:
+      # Read environments.yml from the target branch, not the PR,
+      # so a PR cannot change which environment it is tested against.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet pyyaml
+      - id: resolve
+        env:
+          MODE: branch
+          VALUE: ${{ github.base_ref }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          from collections import Counter
+          import yaml
+
+          cfg = yaml.safe_load(open("ci/environments.yml"))
+          envs = cfg["environments"]
+          audit = {"audit_database": cfg["audit"]["database"], "audit_schema": cfg["audit"]["schema"]}
+          if any(n > 1 for n in Counter(e["branch"] for e in envs.values()).values()):
+              raise SystemExit("Two environments share a branch")
+          for name, e in envs.items():
+              if e["deploy"] not in ("auto", "manual"):
+                  raise SystemExit(f"{name}: deploy must be auto or manual")
+
+          mode, value = os.environ["MODE"], os.environ["VALUE"]
+          if mode == "branch":
+              matches = [n for n, e in envs.items() if e["branch"] == value]
+              if not matches:
+                  print(f"No environment is configured for branch {value}. Nothing to check.")
+                  result = {"skip": "true", "env": "", "config": "{}"}
+              else:
+                  name = matches[0]
+                  e = envs[name]
+                  config = {"env": name, "branch": e["branch"], **e["snowflake"], **audit}
+                  result = {"skip": "false", "env": name, "config": json.dumps(config)}
+          else:
+              if value not in envs:
+                  raise SystemExit(f"Unknown environment '{value}'. Known: {', '.join(envs)}")
+              e = envs[value]
+              config = {"env": value, "branch": e["branch"], **e["snowflake"], **audit}
+              result = {"skip": "false", "env": value, "config": json.dumps(config)}
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key, val in result.items():
+                  out.write(f"{key}={val}\n")
+          EOF
+
+  validate:
+    name: validate
+    needs: resolve
+    if: needs.resolve.outputs.skip != 'true'
+    runs-on: EDH_Runner
+    environment: ${{ needs.resolve.outputs.env }}
+    concurrency:
+      group: ci-schema-${{ needs.resolve.outputs.env }}
+      cancel-in-progress: false
+    env:
+      DBT_PROFILES_DIR: ${{ github.workspace }}/ci
+      DBT_CI_MODE: "true"
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).database }}
+      AUDIT_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).audit_database }}
+      AUDIT_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).audit_schema }}
+      SNOWFLAKE_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).ci_schema }}
+      AUDIT_EVENT: ci_check
+      COMMIT_SHA: ${{ github.event.review.commit_id }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      APPROVER: ${{ github.event.review.user.login }}
+      FROM_BRANCH: ${{ github.event.pull_request.head.ref }}
+      TO_BRANCH: ${{ github.event.pull_request.base.ref }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout PR merged onto target branch
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+
+      - name: Checkout target branch as baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+          path: base
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+
+      - name: Install dbt
+        run: pip install --quiet -r ci/requirements.txt
+
+      - name: Write Snowflake key
+        env:
+          KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_RAW }}
+        run: |
+          printf '%s' "$KEY" > "$RUNNER_TEMP/key.p8"
+          chmod 600 "$RUNNER_TEMP/key.p8"
+          echo "SNOWFLAKE_PRIVATE_KEY_PATH=$RUNNER_TEMP/key.p8" >> "$GITHUB_ENV"
+
+      - name: Install dbt packages
+        run: dbt deps
+
+      - name: Baseline manifest from target branch
+        working-directory: base
+        run: |
+          dbt deps
+          dbt parse
+
+      - name: Clear previous CI objects
+        run: dbt run-operation drop_ci_objects
+
+      - name: Compile modified models
+        run: dbt compile --select state:modified+ --state base/target
+
+      - name: Build modified models empty
+        run: dbt build --empty --select state:modified+ --defer --state base/target
+
+      - name: List modified models
+        if: always()
+        run: dbt ls --select state:modified+ --state base/target --resource-type model --output name > selected_models.txt
+
+      - name: Write audit row
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 ci/audit.py log --status "$JOB_STATUS" --selected selected_models.txt --run-results target/run_results.json
+
+      - name: Comment on PR when CI fails
+        if: failure()
+        run: |
+          gh pr comment "$PR_NUMBER" --body "CI validation failed on this PR. @$PR_AUTHOR @$APPROVER please review the run: $RUN_URL"

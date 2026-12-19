@@ -1,0 +1,145 @@
+# Revert: opens a revert PR on an environment branch.
+#
+# Two approvals apply:
+#   1. The environment's required reviewers approve this run (GitHub Environment
+#      protection). Set this on the environments you want gated.
+#   2. The revert PR itself needs a reviewer, like any other change.
+#
+# Uses the REVERT_TOKEN repository secret. A PR opened with the default
+# GITHUB_TOKEN does not start the CI workflow.
+
+name: Revert
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment name from ci/environments.yml (dev, qa, uat, prod, ...)
+        required: true
+        type: string
+      commit_sha:
+        description: Commit to revert (blank = current branch head)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      env: ${{ steps.resolve.outputs.env }}
+      config: ${{ steps.resolve.outputs.config }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet pyyaml
+      - id: resolve
+        env:
+          VALUE: ${{ inputs.environment }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          import yaml
+
+          cfg = yaml.safe_load(open("ci/environments.yml"))
+          envs = cfg["environments"]
+          audit = {"audit_database": cfg["audit"]["database"], "audit_schema": cfg["audit"]["schema"]}
+          value = os.environ["VALUE"]
+          if value not in envs:
+              raise SystemExit(f"Unknown environment '{value}'. Known: {', '.join(envs)}")
+          e = envs[value]
+          config = {"env": value, "branch": e["branch"], "deploy": True, **e["snowflake"], **audit}
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"env={value}\n")
+              out.write(f"config={json.dumps(config)}\n")
+          EOF
+
+  revert:
+    needs: resolve
+    runs-on: EDH_Runner
+    environment: ${{ needs.resolve.outputs.env }}
+    concurrency:
+      group: revert-${{ needs.resolve.outputs.env }}
+      cancel-in-progress: false
+    env:
+      DBT_PROFILES_DIR: ${{ github.workspace }}/ci
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).database }}
+      AUDIT_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).audit_database }}
+      AUDIT_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).audit_schema }}
+      SNOWFLAKE_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).schema }}
+      BRANCH: ${{ fromJSON(needs.resolve.outputs.config).branch }}
+      INPUT_SHA: ${{ inputs.commit_sha }}
+      REQUESTED_BY: ${{ github.actor }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON(needs.resolve.outputs.config).branch }}
+          token: ${{ secrets.REVERT_TOKEN }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+
+      - name: Install dependencies
+        run: pip install --quiet -r ci/requirements.txt
+
+      - name: Write Snowflake key
+        env:
+          KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_RAW }}
+        run: |
+          printf '%s' "$KEY" > "$RUNNER_TEMP/key.p8"
+          chmod 600 "$RUNNER_TEMP/key.p8"
+          echo "SNOWFLAKE_PRIVATE_KEY_PATH=$RUNNER_TEMP/key.p8" >> "$GITHUB_ENV"
+
+      - name: Open revert PR
+        id: revert
+        env:
+          GH_TOKEN: ${{ secrets.REVERT_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+
+          git fetch --quiet origin "$BRANCH"
+          BAD=$(git rev-parse --verify "${INPUT_SHA:-origin/$BRANCH}^{commit}")
+          if ! git merge-base --is-ancestor "$BAD" "origin/$BRANCH"; then
+            echo "Commit $BAD is not on $BRANCH. Nothing to revert."
+            exit 1
+          fi
+
+          LAST_GOOD=$(python3 ci/audit.py last-good --branch "$BRANCH" || true)
+
+          NEW="revert/${BRANCH}-${BAD:0:8}"
+          git checkout -b "$NEW" "origin/$BRANCH"
+
+          # Merge commits need -m 1 so git reverts the change the PR brought in.
+          if [ "$(git rev-list --parents -n 1 "$BAD" | wc -w)" -gt 2 ]; then
+            git revert --no-edit -m 1 "$BAD"
+          else
+            git revert --no-edit "$BAD"
+          fi
+          git push origin "$NEW"
+
+          gh pr create --base "$BRANCH" --head "$NEW" \
+            --title "Revert ${BAD:0:8} on $BRANCH" \
+            --body "Requested by ${REQUESTED_BY}. Reverts ${BAD} on ${BRANCH}. Last successful deploy: ${LAST_GOOD:-unknown}. Needs approval; CI and deploy run as for any change."
+
+          echo "reverted=$BAD" >> "$GITHUB_OUTPUT"
+
+      - name: Write audit row
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          AUDIT_EVENT: revert
+          COMMIT_SHA: ${{ steps.revert.outputs.reverted }}
+          PR_AUTHOR: ${{ env.REQUESTED_BY }}
+          TO_BRANCH: ${{ env.BRANCH }}
+        run: python3 ci/audit.py log --status "$JOB_STATUS"

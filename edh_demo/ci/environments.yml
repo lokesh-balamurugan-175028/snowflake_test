@@ -1,0 +1,64 @@
+# Single source of truth for environments.
+#
+# Each entry links a Git branch to an environment, its Snowflake settings, and
+# whether deploys are automatic or manual.
+#
+#   deploy: auto    deploys when a PR merges to the branch
+#   deploy: manual  deploys only when someone runs Deploy for that environment
+#
+# Secrets live in a GitHub Environment with the same name as the entry:
+#   SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER, SNOWFLAKE_ROLE,
+#   SNOWFLAKE_WAREHOUSE, SNOWFLAKE_PRIVATE_KEY_RAW                 (required)
+#   ALERT_WEBHOOK_URL                                              (optional)
+# Put required reviewers on manual environments to gate Deploy and Revert runs.
+#
+# Repository secret (shared): REVERT_TOKEN, a GitHub App token or fine-grained
+# PAT with contents and pull-requests write access.
+#
+# To add an environment: add an entry here, protect its branch, and create the
+# GitHub Environment. No workflow changes are needed.
+#
+# All environments use the EDH database. Environments are separated by schema and
+# role, so give each role write access only to its own schema. Audit rows go to
+# the audit database and schema set in the `audit:` block below, so each role
+# needs CREATE SCHEMA on the audit database.
+#
+# Replace the example role, schema and warehouse names with your real ones.
+
+# Where the deployment audit log is written. Shared by all environments.
+audit:
+  database: EDH_OPS
+  schema: AUDIT                    # table: <database>.<schema>.DEPLOYMENT_LOG
+
+environments:
+  dev:
+    branch: edh-dev
+    deploy: auto
+    snowflake:
+      database: EDH
+      schema: PUBLIC            # where deploys write
+      ci_schema: CI            # reset and reused by CI checks; must start with CI
+
+  qa:
+    branch: edh-qa
+    deploy: auto
+    snowflake:
+      database: EDH
+      schema: PUBLIC
+      ci_schema: CI
+
+  uat:
+    branch: edh-uat
+    deploy: manual
+    snowflake:
+      database: EDH
+      schema: PUBLIC
+      ci_schema: CI
+
+  prod:
+    branch: main
+    deploy: manual
+    snowflake:
+      database: EDH
+      schema: PUBLIC
+      ci_schema: CI

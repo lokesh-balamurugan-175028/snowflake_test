@@ -1,0 +1,208 @@
+# Deploy: runs when a PR merges to an environment branch, or on a manual run.
+# auto or manual per environment is set in ci/environments.yml.
+# Every run writes an audit row, including failures.
+#
+# The branch list below must match the branches in ci/environments.yml.
+# Trim it to the environments you use. A merge to any other branch does not start a run.
+
+name: Deploy
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment name from ci/environments.yml (dev, qa, uat, prod, ...)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.resolve.outputs.skip }}
+      env: ${{ steps.resolve.outputs.env }}
+      deploy: ${{ steps.resolve.outputs.deploy }}
+      config: ${{ steps.resolve.outputs.config }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet pyyaml
+      - id: resolve
+        env:
+          MODE: ${{ github.event_name == 'workflow_dispatch' && 'env' || 'branch' }}
+          VALUE: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          from collections import Counter
+          import yaml
+
+          cfg = yaml.safe_load(open("ci/environments.yml"))
+          envs = cfg["environments"]
+          audit = {"audit_database": cfg["audit"]["database"], "audit_schema": cfg["audit"]["schema"]}
+          if any(n > 1 for n in Counter(e["branch"] for e in envs.values()).values()):
+              raise SystemExit("Two environments share a branch")
+          for name, e in envs.items():
+              if e["deploy"] not in ("auto", "manual"):
+                  raise SystemExit(f"{name}: deploy must be auto or manual")
+
+          mode, value = os.environ["MODE"], os.environ["VALUE"]
+          if mode == "branch":
+              matches = [n for n, e in envs.items() if e["branch"] == value]
+              if not matches:
+                  print(f"No environment is configured for branch {value}. Nothing to deploy.")
+                  result = {"skip": "true", "env": "", "deploy": "false", "config": "{}"}
+              else:
+                  name = matches[0]
+                  e = envs[name]
+                  deploy = e["deploy"] == "auto"
+                  config = {"env": name, "branch": e["branch"], "deploy": deploy, **e["snowflake"], **audit}
+                  result = {"skip": "false", "env": name, "deploy": str(deploy).lower(),
+                            "config": json.dumps(config)}
+          else:
+              if value not in envs:
+                  raise SystemExit(f"Unknown environment '{value}'. Known: {', '.join(envs)}")
+              e = envs[value]
+              config = {"env": value, "branch": e["branch"], "deploy": True, **e["snowflake"], **audit}
+              result = {"skip": "false", "env": value, "deploy": "true", "config": json.dumps(config)}
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key, val in result.items():
+                  out.write(f"{key}={val}\n")
+          EOF
+
+      - name: Note manual environments
+        if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.deploy == 'false'
+        env:
+          ENV_NAME: ${{ steps.resolve.outputs.env }}
+        run: echo "Environment $ENV_NAME is manual. Run Deploy from the Actions tab to ship it." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: deploy
+    needs: resolve
+    if: needs.resolve.outputs.deploy == 'true'
+    runs-on: EDH_Runner
+    environment: ${{ needs.resolve.outputs.env }}
+    concurrency:
+      group: deploy-${{ needs.resolve.outputs.env }}
+      cancel-in-progress: false
+    env:
+      DBT_PROFILES_DIR: ${{ github.workspace }}/ci
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).database }}
+      AUDIT_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).audit_database }}
+      AUDIT_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).audit_schema }}
+      SNOWFLAKE_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).schema }}
+      AUDIT_EVENT: deploy
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON(needs.resolve.outputs.config).branch }}
+
+      - id: sha
+        name: Record commit being deployed
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - id: pr
+        name: Look up PR and approver for this commit
+        env:
+          COMMIT: ${{ steps.sha.outputs.sha }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def gh(path):
+              result = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=True)
+              return json.loads(result.stdout)
+
+          out = dict.fromkeys(
+              ["number", "title", "author", "merged_by", "from_branch", "to_branch", "approver"], ""
+          )
+          prs = gh(f"repos/{repo}/commits/{os.environ['COMMIT']}/pulls")
+          if prs:
+              pr = prs[0]
+              reviews = gh(f"repos/{repo}/pulls/{pr['number']}/reviews")
+              approvals = [r for r in reviews if r.get("state") == "APPROVED"]
+              out.update(
+                  number=str(pr["number"]),
+                  title=pr["title"].replace("\n", " "),
+                  author=pr["user"]["login"],
+                  merged_by=(pr.get("merged_by") or {}).get("login", ""),
+                  from_branch=pr["head"]["ref"],
+                  to_branch=pr["base"]["ref"],
+                  approver=approvals[-1]["user"]["login"] if approvals else "",
+              )
+          else:
+              print("No PR found for this commit (direct push or manual run)")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              for key, value in out.items():
+                  f.write(f"{key}={value}\n")
+          EOF
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+
+      - name: Install dbt
+        run: pip install --quiet -r ci/requirements.txt
+
+      - name: Write Snowflake key
+        env:
+          KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_RAW }}
+        run: |
+          printf '%s' "$KEY" > "$RUNNER_TEMP/key.p8"
+          chmod 600 "$RUNNER_TEMP/key.p8"
+          echo "SNOWFLAKE_PRIVATE_KEY_PATH=$RUNNER_TEMP/key.p8" >> "$GITHUB_ENV"
+
+      - name: Install dbt packages
+        run: dbt deps
+
+      # Check the flag name against your dbt version before relying on it.
+      - name: Build all models
+        run: |
+          dbt build --warn-error-options '{"include": "all"}'
+
+      - name: List models in this deploy
+        if: always()
+        run: dbt ls --resource-type model --output name > selected_models.txt
+
+      - name: Write audit row
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          COMMIT_SHA: ${{ steps.sha.outputs.sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          PR_AUTHOR: ${{ steps.pr.outputs.author }}
+          APPROVER: ${{ steps.pr.outputs.approver }}
+          MERGED_BY: ${{ steps.pr.outputs.merged_by }}
+          FROM_BRANCH: ${{ steps.pr.outputs.from_branch }}
+          TO_BRANCH: ${{ steps.pr.outputs.to_branch }}
+        run: python3 ci/audit.py log --status "$JOB_STATUS" --selected selected_models.txt --run-results target/run_results.json
+
+      - name: Alert on failure
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          ENV_NAME: ${{ needs.resolve.outputs.env }}
+        run: |
+          if [ -z "$ALERT_WEBHOOK_URL" ]; then
+            echo "No ALERT_WEBHOOK_URL set for $ENV_NAME; skipping alert."
+            exit 0
+          fi
+          jq -n --arg t "dbt deploy FAILED on $ENV_NAME: $RUN_URL" '{text: $t}' \
+            | curl -sS -X POST -H 'Content-Type: application/json' --data @- "$ALERT_WEBHOOK_URL"
