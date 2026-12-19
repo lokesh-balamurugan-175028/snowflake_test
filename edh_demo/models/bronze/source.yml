@@ -1,0 +1,9 @@
+version: 2
+ 
+sources: 
+  - name: sap
+    database: edh
+    schema: raw
+
+    tables:
+      - name: material
