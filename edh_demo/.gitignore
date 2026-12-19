@@ -3,3 +3,5 @@ target/
 dbt_packages/
 logs/
 .env
+rsa_key.p8
+rsa_key.pub

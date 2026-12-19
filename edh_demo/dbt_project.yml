@@ -33,6 +33,8 @@ models:
   edh:
     # Config indicated by + and applies to all files under models/example/
     bronze:
+      +schema: bronze
       +materialized: view
     silver:
+      +schema: silver
       +materialized: table
