@@ -177,7 +177,22 @@ jobs:
           "$RUNNER_TEMP/snowcli/bin/pip" install --quiet "snowflake-cli>=3.13.0"
           echo "$RUNNER_TEMP/snowcli/bin" >> "$GITHUB_PATH"
 
-      # Check the flag name against your dbt version before relying on it.
+      - name: Configure Snowflake CLI
+        run: |
+          mkdir -p "$HOME/.snowflake"
+          cat > "$HOME/.snowflake/config.toml" <<EOF
+          [connections.default]
+          account = "$SNOWFLAKE_ACCOUNT"
+          user = "$SNOWFLAKE_USER"
+          authenticator = "SNOWFLAKE_JWT"
+          private_key_file = "$SNOWFLAKE_PRIVATE_KEY_PATH"
+          role = "$SNOWFLAKE_ROLE"
+          warehouse = "$SNOWFLAKE_WAREHOUSE"
+          database = "$SNOWFLAKE_DATABASE"
+          schema = "$SNOWFLAKE_SCHEMA"
+          EOF
+          chmod 600 "$HOME/.snowflake/config.toml"
+
       - name: Deploy dbt project to Snowflake
         env:
           DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
