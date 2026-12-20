@@ -174,7 +174,7 @@ jobs:
       # Check the flag name against your dbt version before relying on it.
       - name: Build all models
         run: |
-          dbt build --warn-error-options '{"include": "all"}'
+          dbt build --warn-error-options '{"error": "all"}'
 
       - name: List models in this deploy
         if: always()
