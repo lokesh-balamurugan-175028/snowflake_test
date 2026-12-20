@@ -205,6 +205,8 @@ jobs:
                 type: snowflake
                 database: $SNOWFLAKE_DATABASE
                 schema: $SNOWFLAKE_SCHEMA
+                role: $SNOWFLAKE_ROLE
+                warehouse: $SNOWFLAKE_WAREHOUSE
                 threads: 4
           EOF
 
