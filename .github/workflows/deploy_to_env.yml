@@ -9,7 +9,7 @@ name: Deploy
 
 on:
   push:
-    branches: [ main ]
+    branches: [edh-dev, edh-qa, edh-uat, edh-prod]
   workflow_dispatch:
     inputs:
       environment:
