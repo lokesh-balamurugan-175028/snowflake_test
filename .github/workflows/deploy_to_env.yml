@@ -193,10 +193,25 @@ jobs:
           EOF
           chmod 600 "$HOME/.snowflake/config.toml"
 
+      - name: Write profile for Snowflake-managed project
+        run: |
+          PROFILE=$(python3 -c "import yaml; print(yaml.safe_load(open('dbt_project.yml'))['profile'])")
+          mkdir -p "$RUNNER_TEMP/native_profile"
+          cat > "$RUNNER_TEMP/native_profile/profiles.yml" <<EOF
+          $PROFILE:
+            target: default
+            outputs:
+              default:
+                type: snowflake
+                database: $SNOWFLAKE_DATABASE
+                schema: $SNOWFLAKE_SCHEMA
+                threads: 4
+          EOF
+
       - name: Deploy dbt project to Snowflake
         env:
           DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
-        run: snow dbt deploy "$DBT_PROJECT" --source . --profiles-dir ci
+        run: snow dbt deploy "$DBT_PROJECT" --source . --profiles-dir "$RUNNER_TEMP/native_profile"
 
       - name: Run dbt project in Snowflake
         env:
