@@ -38,7 +38,7 @@ environments:
       database: EDH
       schema: PUBLIC
       ci_database: EDH_OPS
-      ci_schema: CI_DEV
+      ci_schema: CI
       dbt_project: EDH_OPS.DBT.EDH_DEV
 
   qa:
@@ -48,7 +48,7 @@ environments:
       database: EDH
       schema: PUBLIC
       ci_database: EDH_OPS
-      ci_schema: CI_QA
+      ci_schema: CI
       dbt_project: EDH_OPS.DBT.EDH_QA
 
   uat:
@@ -58,7 +58,7 @@ environments:
       database: EDH
       schema: PUBLIC
       ci_database: EDH_OPS
-      ci_schema: CI_UAT
+      ci_schema: CI
       dbt_project: EDH_OPS.DBT.EDH_UAT
 
   prod:
@@ -68,5 +68,5 @@ environments:
       database: EDH
       schema: PUBLIC
       ci_database: EDH_OPS
-      ci_schema: CI_PROD
+      ci_schema: CI
       dbt_project: EDH_OPS.DBT.EDH_PROD
