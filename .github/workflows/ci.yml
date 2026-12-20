@@ -137,6 +137,8 @@ jobs:
 
       - name: Baseline manifest from target branch
         working-directory: base
+        env:                      # add this line
+          DBT_CI_MODE: "false"    # and this line
         run: |
           dbt deps
           dbt parse
