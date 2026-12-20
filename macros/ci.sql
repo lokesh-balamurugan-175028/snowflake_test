@@ -8,6 +8,8 @@
    and must return target.schema / target.database when DBT_CI_MODE is 'true'. #}
 
 {% macro drop_ci_objects() %}
+  {{ log("CI cleanup target: [" ~ target.database ~ "].[" ~ target.schema ~ "]", info=True) }}
+
   {% if env_var('DBT_CI_MODE', 'false') != 'true' %}
     {{ exceptions.raise_compiler_error("drop_ci_objects only runs in CI mode") }}
   {% endif %}

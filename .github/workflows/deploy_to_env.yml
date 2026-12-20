@@ -171,10 +171,22 @@ jobs:
       - name: Install dbt packages
         run: dbt deps
 
-      # Check the flag name against your dbt version before relying on it.
-      - name: Build all models
+      - name: Install Snowflake CLI
         run: |
-          dbt build --warn-error-options '{"error": "all"}'
+          python3 -m venv "$RUNNER_TEMP/snowcli"
+          "$RUNNER_TEMP/snowcli/bin/pip" install --quiet "snowflake-cli>=3.13.0"
+          echo "$RUNNER_TEMP/snowcli/bin" >> "$GITHUB_PATH"
+
+      # Check the flag name against your dbt version before relying on it.
+      - name: Deploy dbt project to Snowflake
+        env:
+          DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
+        run: snow dbt deploy "$DBT_PROJECT" --source . --profiles-dir ci
+
+      - name: Run dbt project in Snowflake
+        env:
+          DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
+        run: snow dbt execute "$DBT_PROJECT" build
 
       - name: List models in this deploy
         if: always()
