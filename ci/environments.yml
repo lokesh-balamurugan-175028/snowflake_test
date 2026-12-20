@@ -36,8 +36,10 @@ environments:
     deploy: auto
     snowflake:
       database: EDH
-      schema: PUBLIC            # where deploys write
-      ci_schema: CI            # reset and reused by CI checks; must start with CI
+      schema: PUBLIC
+      ci_database: EDH_OPS
+      ci_schema: CI_DEV
+      dbt_project: EDH_OPS.DBT.EDH_DEV
 
   qa:
     branch: edh-qa
@@ -45,7 +47,9 @@ environments:
     snowflake:
       database: EDH
       schema: PUBLIC
-      ci_schema: CI
+      ci_database: EDH_OPS
+      ci_schema: CI_QA
+      dbt_project: EDH_OPS.DBT.EDH_QA
 
   uat:
     branch: edh-uat
@@ -53,7 +57,9 @@ environments:
     snowflake:
       database: EDH
       schema: PUBLIC
-      ci_schema: CI
+      ci_database: EDH_OPS
+      ci_schema: CI_UAT
+      dbt_project: EDH_OPS.DBT.EDH_UAT
 
   prod:
     branch: edh-prod
@@ -61,4 +67,6 @@ environments:
     snowflake:
       database: EDH
       schema: PUBLIC
-      ci_schema: CI
+      ci_database: EDH_OPS
+      ci_schema: CI_PROD
+      dbt_project: EDH_OPS.DBT.EDH_PROD

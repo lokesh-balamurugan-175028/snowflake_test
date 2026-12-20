@@ -4,3 +4,4 @@
 dbt-core==1.12.8
 dbt-snowflake==1.12.5
 pyyaml==6.0.2
+snowflake-cli>=3.13.0

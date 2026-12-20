@@ -172,9 +172,15 @@ jobs:
         run: dbt deps
 
       # Check the flag name against your dbt version before relying on it.
-      - name: Build all models
-        run: |
-          dbt build --warn-error-options '{"error": "all"}'
+      - name: Deploy dbt project to Snowflake
+        env:
+          DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
+        run: snow dbt deploy "$DBT_PROJECT" --source . --profiles-dir ci
+
+      - name: Run dbt project in Snowflake
+        env:
+          DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
+        run: snow dbt execute "$DBT_PROJECT" build
 
       - name: List models in this deploy
         if: always()

@@ -1,12 +1,11 @@
 # Revert: opens a revert PR on an environment branch.
 #
-# Two approvals apply:
-#   1. The environment's required reviewers approve this run (GitHub Environment
-#      protection). Set this on the environments you want gated.
-#   2. The revert PR itself needs a reviewer, like any other change.
-#
-# Uses the REVERT_TOKEN repository secret. A PR opened with the default
-# GITHUB_TOKEN does not start the CI workflow.
+# Flow:
+#   1. Run this workflow. The environment's required reviewers approve it.
+#   2. It opens a PR that reverts the commit. REVERT_TOKEN lets CI run on that PR.
+#   3. A reviewer approves the revert PR, CI passes, and the PR is merged.
+#   4. The merge triggers Deploy for that environment, which redeploys the
+#      reverted code as the dbt project. Manual environments need Deploy run by hand.
 
 name: Revert
 
@@ -65,7 +64,6 @@ jobs:
       group: revert-${{ needs.resolve.outputs.env }}
       cancel-in-progress: false
     env:
-      DBT_PROFILES_DIR: ${{ github.workspace }}/ci
       SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
       SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
       SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
@@ -73,7 +71,6 @@ jobs:
       SNOWFLAKE_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).database }}
       AUDIT_DATABASE: ${{ fromJSON(needs.resolve.outputs.config).audit_database }}
       AUDIT_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).audit_schema }}
-      SNOWFLAKE_SCHEMA: ${{ fromJSON(needs.resolve.outputs.config).schema }}
       BRANCH: ${{ fromJSON(needs.resolve.outputs.config).branch }}
       INPUT_SHA: ${{ inputs.commit_sha }}
       REQUESTED_BY: ${{ github.actor }}
@@ -130,7 +127,7 @@ jobs:
 
           gh pr create --base "$BRANCH" --head "$NEW" \
             --title "Revert ${BAD:0:8} on $BRANCH" \
-            --body "Requested by ${REQUESTED_BY}. Reverts ${BAD} on ${BRANCH}. Last successful deploy: ${LAST_GOOD:-unknown}. Needs approval; CI and deploy run as for any change."
+            --body "Requested by ${REQUESTED_BY}. Reverts ${BAD} on ${BRANCH}. Last successful deploy: ${LAST_GOOD:-unknown}. Needs approval; CI and deploy run as for any change. Deploy the reverted code after merge."
 
           echo "reverted=$BAD" >> "$GITHUB_OUTPUT"
 
