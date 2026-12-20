@@ -3,7 +3,7 @@
 # Holds no credentials and no environment names. Every value comes from an
 # environment variable that the workflow sets from ci/environments.yml and the
 # GitHub Environment secrets. Developers keep their own profile in ~/.dbt/.
-edh:
+edh_demo:
   target: default
   outputs:
     default:
