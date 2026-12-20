@@ -11,7 +11,7 @@ name: CI
 on:
   pull_request_review:
     types: [ submitted ]
-    branches: [main, edh-qa, edh-uat, edh-prod]
+    branches: [edh-dev, edh-qa, edh-uat, edh-prod]
 
 permissions:
   contents: read
@@ -30,14 +30,14 @@ jobs:
       # so a PR cannot change which environment it is tested against.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.base_ref }}
+          ref: ${{ github.event.pull_request.base.ref }}
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: pip install --quiet pyyaml
       - id: resolve
         env:
           MODE: branch
-          VALUE: ${{ github.base_ref }}
+          VALUE: ${{ github.event.pull_request.base.ref }}
         run: |
           python3 - <<'EOF'
           import json, os
@@ -115,7 +115,7 @@ jobs:
       - name: Checkout target branch as baseline
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.base_ref }}
+          ref: ${{ github.event.pull_request.base.ref }}
           path: base
 
       - uses: actions/setup-python@v5
