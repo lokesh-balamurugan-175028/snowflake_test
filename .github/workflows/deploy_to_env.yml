@@ -171,6 +171,12 @@ jobs:
       - name: Install dbt packages
         run: dbt deps
 
+      - name: Install Snowflake CLI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/snowcli"
+          "$RUNNER_TEMP/snowcli/bin/pip" install --quiet "snowflake-cli>=3.13.0"
+          echo "$RUNNER_TEMP/snowcli/bin" >> "$GITHUB_PATH"
+
       # Check the flag name against your dbt version before relying on it.
       - name: Deploy dbt project to Snowflake
         env:
