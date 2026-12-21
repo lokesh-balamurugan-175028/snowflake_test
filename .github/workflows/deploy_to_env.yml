@@ -1,5 +1,6 @@
 # Deploy: runs when a PR merges to an environment branch, or on a manual run.
-# auto or manual per environment is set in ci/environments.yml.
+# A merge of a revert PR (branch revert/*) always deploys, for any environment.
+# Other merges deploy only where deploy: auto in ci/environments.yml.
 # Every run writes an audit row, including failures.
 #
 # The branch list below must match the branches in ci/environments.yml.
@@ -24,11 +25,15 @@ permissions:
 jobs:
   resolve:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       skip: ${{ steps.resolve.outputs.skip }}
       env: ${{ steps.resolve.outputs.env }}
       deploy: ${{ steps.resolve.outputs.deploy }}
       config: ${{ steps.resolve.outputs.config }}
+      is_revert: ${{ steps.revert_check.outputs.is_revert }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -78,8 +83,24 @@ jobs:
                   out.write(f"{key}={val}\n")
           EOF
 
+      - name: Check whether this push merges a revert PR
+        id: revert_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          HEAD_REF=""
+          if [ "${{ github.event_name }}" = "push" ]; then
+            HEAD_REF=$(gh api "repos/${{ github.repository }}/commits/$SHA/pulls" --jq '.[0].head.ref // ""')
+          fi
+          case "$HEAD_REF" in
+            revert/*) IS_REVERT=true ;;
+            *)        IS_REVERT=false ;;
+          esac
+          echo "is_revert=$IS_REVERT" >> "$GITHUB_OUTPUT"
+
       - name: Note manual environments
-        if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.deploy == 'false'
+        if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.deploy == 'false' && steps.revert_check.outputs.is_revert == 'false'
         env:
           ENV_NAME: ${{ steps.resolve.outputs.env }}
         run: echo "Environment $ENV_NAME is manual. Run Deploy from the Actions tab to ship it." >> "$GITHUB_STEP_SUMMARY"
@@ -87,7 +108,7 @@ jobs:
   deploy:
     name: deploy
     needs: resolve
-    if: needs.resolve.outputs.deploy == 'true'
+    if: needs.resolve.outputs.skip != 'true' && (needs.resolve.outputs.deploy == 'true' || needs.resolve.outputs.is_revert == 'true')
     runs-on: ubuntu-latest
     environment: ${{ needs.resolve.outputs.env }}
     concurrency:
@@ -243,6 +264,7 @@ jobs:
         env:
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           ENV_NAME: ${{ needs.resolve.outputs.env }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$ALERT_WEBHOOK_URL" ]; then
             echo "No ALERT_WEBHOOK_URL set for $ENV_NAME; skipping alert."
