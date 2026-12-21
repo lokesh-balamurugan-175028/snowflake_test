@@ -5,8 +5,11 @@
 #   2. A revert PR is opened with REVERT_TOKEN.
 #   3. A reviewer (not the token owner) approves the PR. This runs validate.
 #   4. validate passes. The reviewer clicks Merge.
-#   5. The merge is a push to the environment branch, so Deploy runs
-#      automatically for dev and qa. uat and prod need a manual Deploy run.
+#   5. The merge is a push to the environment branch. Deploy runs automatically
+#      for that branch, for any environment, because the merge is a revert.
+#
+# Refuses to revert a commit that is already reverted on the branch, or that
+# already has an open revert branch.
 #
 # The audit row written here is a request (revert_requested / pending_merge).
 # It is an INSERT only; this workflow never updates or deletes audit rows.
@@ -120,9 +123,24 @@ jobs:
             exit 1
           fi
 
+          NEW="revert/${BRANCH}-${BAD:0:8}"
+
+          # Guard 1: the commit is already reverted on this branch.
+          # git revert writes "This reverts commit <sha>" into the message.
+          ALREADY=$(git log "origin/$BRANCH" --grep="This reverts commit $BAD" --format=%H)
+          if [ -n "$ALREADY" ]; then
+            echo "Commit $BAD is already reverted on $BRANCH (by $ALREADY). Nothing to do."
+            exit 1
+          fi
+
+          # Guard 2: a revert branch for this commit already exists on the remote.
+          if git ls-remote --exit-code --heads origin "$NEW" >/dev/null 2>&1; then
+            echo "Branch $NEW already exists. Close or merge its PR first."
+            exit 1
+          fi
+
           LAST_GOOD=$(python3 ci/audit.py last-good --branch "$BRANCH" || true)
 
-          NEW="revert/${BRANCH}-${BAD:0:8}"
           git checkout -b "$NEW" "origin/$BRANCH"
 
           # Merge commits need -m 1 so git reverts the change the PR brought in.
