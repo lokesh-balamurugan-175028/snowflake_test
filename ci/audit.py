@@ -36,19 +36,11 @@ FULL_TABLE = f"{AUDIT_DATABASE}.{SCHEMA}.{TABLE}"
 # error text from a failed dbt command) is ignored.
 MODEL_NAME = re.compile(r"[A-Za-z0-9_]+")
 
-# Statuses stored in the table. Anything not listed here is stored as "failed".
-#   success        the job finished and everything it does is done
-#   pending_merge  a revert PR was opened and is waiting for review and merge
-#   failed         the job did not finish successfully
-SUCCESS = "success"
-PENDING_MERGE = "pending_merge"
-FAILED = "failed"
-
 # Expected columns, in order. To add a column later, append it here and run
 # any command: the table is updated automatically.
 COLUMNS = [
-    ("event_type", "VARCHAR"),        # ci_check | deploy | revert | revert_requested
-    ("status", "VARCHAR"),            # success | pending_merge | failed
+    ("event_type", "VARCHAR"),        # ci_check | deploy | revert
+    ("status", "VARCHAR"),            # success | failed
     ("commit_sha", "VARCHAR"),
     ("pr_number", "NUMBER"),
     ("pr_title", "VARCHAR"),
@@ -85,11 +77,9 @@ def ensure_table():
     with connect(os.environ["SNOWFLAKE_ROLE"]) as conn:
         cur = conn.cursor()
         cur.execute(f"CREATE SCHEMA IF NOT EXISTS {AUDIT_DATABASE}.{SCHEMA}")
-        # ORDER makes log_no increase with insert order. The default (NOORDER)
-        # only guarantees unique values.
         cur.execute(
             f"CREATE TABLE IF NOT EXISTS {FULL_TABLE} "
-            f"(log_no NUMBER AUTOINCREMENT ORDER, {column_defs})"
+            f"(log_no NUMBER AUTOINCREMENT, {column_defs})"
         )
         cur.execute(
             f"SELECT column_name FROM {AUDIT_DATABASE}.INFORMATION_SCHEMA.COLUMNS "
@@ -135,18 +125,11 @@ def dbt_version():
         return None
 
 
-def normalise_status(raw):
-    """Keep the statuses the table defines. Anything else counts as failed."""
-    if raw in (SUCCESS, PENDING_MERGE):
-        return raw
-    return FAILED
-
-
 def build_row(args):
     selected = read_lines(args.selected)
     failed = failed_models(args.run_results)
-    status = normalise_status(args.status)
-    if status in (SUCCESS, PENDING_MERGE):
+    status = "success" if args.status == "success" else "failed"
+    if status == "success":
         error = None
     elif failed:
         error = f"{len(failed)} model(s) failed"
