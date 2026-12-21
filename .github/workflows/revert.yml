@@ -13,6 +13,7 @@
 #
 # The audit row written here is a request (revert_requested / pending_merge).
 # It is an INSERT only; this workflow never updates or deletes audit rows.
+# The approver is blank on this row because nobody has approved the PR yet.
 
 name: Revert
 
@@ -124,6 +125,9 @@ jobs:
           fi
 
           NEW="revert/${BRANCH}-${BAD:0:8}"
+          TITLE="Revert ${BAD:0:8} on $BRANCH"
+          echo "branch=$NEW" >> "$GITHUB_OUTPUT"
+          echo "pr_title=$TITLE" >> "$GITHUB_OUTPUT"
 
           # Guard 1: the commit is already reverted on this branch.
           # git revert writes "This reverts commit <sha>" into the message.
@@ -151,9 +155,11 @@ jobs:
           fi
           git push origin "$NEW"
 
-          gh pr create --base "$BRANCH" --head "$NEW" \
-            --title "Revert ${BAD:0:8} on $BRANCH" \
-            --body "Requested by ${REQUESTED_BY}. Reverts ${BAD} on ${BRANCH}. Last successful deploy: ${LAST_GOOD:-unknown}. Merge after one approval and a passing validate check. Run: ${RUN_URL}"
+          PR_URL=$(gh pr create --base "$BRANCH" --head "$NEW" \
+            --title "$TITLE" \
+            --body "Requested by ${REQUESTED_BY}. Reverts ${BAD} on ${BRANCH}. Last successful deploy: ${LAST_GOOD:-unknown}. Merge after one approval and a passing validate check. Run: ${RUN_URL}")
+          echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
+          echo "pr_number=${PR_URL##*/}" >> "$GITHUB_OUTPUT"
 
       - name: Write audit row (insert only)
         if: always()
@@ -161,6 +167,9 @@ jobs:
           AUDIT_EVENT: revert_requested
           AUDIT_STATUS: ${{ job.status == 'success' && 'pending_merge' || 'failure' }}
           COMMIT_SHA: ${{ steps.revert.outputs.bad }}
+          PR_NUMBER: ${{ steps.revert.outputs.pr_number }}
+          PR_TITLE: ${{ steps.revert.outputs.pr_title }}
           PR_AUTHOR: ${{ env.REQUESTED_BY }}
+          FROM_BRANCH: ${{ steps.revert.outputs.branch }}
           TO_BRANCH: ${{ env.BRANCH }}
         run: python3 ci/audit.py log --status "$AUDIT_STATUS"
