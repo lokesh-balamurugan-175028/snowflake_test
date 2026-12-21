@@ -21,6 +21,7 @@ import argparse
 import importlib.metadata
 import json
 import os
+import re
 
 import snowflake.connector
 
@@ -30,6 +31,10 @@ AUDIT_DATABASE = os.environ["AUDIT_DATABASE"]
 SCHEMA = os.environ["AUDIT_SCHEMA"]
 TABLE = "DEPLOYMENT_LOG"
 FULL_TABLE = f"{AUDIT_DATABASE}.{SCHEMA}.{TABLE}"
+
+# A model name: letters, digits and underscores only. Anything else (such as
+# error text from a failed dbt command) is ignored.
+MODEL_NAME = re.compile(r"[A-Za-z0-9_]+")
 
 # Expected columns, in order. To add a column later, append it here and run
 # any command: the table is updated automatically.
@@ -44,7 +49,7 @@ COLUMNS = [
     ("merged_by", "VARCHAR"),
     ("from_branch", "VARCHAR"),
     ("to_branch", "VARCHAR"),
-    ("models_selected", "VARIANT"),   # JSON array of model unique_ids
+    ("models_selected", "VARIANT"),   # JSON array of model names
     ("models_failed", "VARIANT"),     # JSON array of model unique_ids
     ("error_message", "VARCHAR"),
     ("workflow_run_url", "VARCHAR"),
@@ -97,10 +102,12 @@ def env(name):
 
 
 def read_lines(path):
+    """Return the model names in the file, one per line. Other lines are ignored."""
     if not path or not os.path.exists(path):
         return []
     with open(path) as f:
-        return sorted({line.strip() for line in f if line.strip()})
+        names = {line.strip() for line in f if MODEL_NAME.fullmatch(line.strip())}
+    return sorted(names)
 
 
 def failed_models(path):

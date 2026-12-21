@@ -171,10 +171,54 @@ jobs:
       - name: Install dbt packages
         run: dbt deps
 
-      # Check the flag name against your dbt version before relying on it.
-      - name: Build all models
+      - name: Install Snowflake CLI
         run: |
-          dbt build --warn-error-options '{"include": "all"}'
+          python3 -m venv "$RUNNER_TEMP/snowcli"
+          "$RUNNER_TEMP/snowcli/bin/pip" install --quiet "snowflake-cli>=3.13.0"
+          echo "$RUNNER_TEMP/snowcli/bin" >> "$GITHUB_PATH"
+
+      - name: Configure Snowflake CLI
+        run: |
+          mkdir -p "$HOME/.snowflake"
+          cat > "$HOME/.snowflake/config.toml" <<EOF
+          [connections.default]
+          account = "$SNOWFLAKE_ACCOUNT"
+          user = "$SNOWFLAKE_USER"
+          authenticator = "SNOWFLAKE_JWT"
+          private_key_file = "$SNOWFLAKE_PRIVATE_KEY_PATH"
+          role = "$SNOWFLAKE_ROLE"
+          warehouse = "$SNOWFLAKE_WAREHOUSE"
+          database = "$SNOWFLAKE_DATABASE"
+          schema = "$SNOWFLAKE_SCHEMA"
+          EOF
+          chmod 600 "$HOME/.snowflake/config.toml"
+
+      - name: Write profile for Snowflake-managed project
+        run: |
+          PROFILE=$(python3 -c "import yaml; print(yaml.safe_load(open('dbt_project.yml'))['profile'])")
+          mkdir -p "$RUNNER_TEMP/native_profile"
+          cat > "$RUNNER_TEMP/native_profile/profiles.yml" <<EOF
+          $PROFILE:
+            target: default
+            outputs:
+              default:
+                type: snowflake
+                database: $SNOWFLAKE_DATABASE
+                schema: $SNOWFLAKE_SCHEMA
+                role: $SNOWFLAKE_ROLE
+                warehouse: $SNOWFLAKE_WAREHOUSE
+                threads: 4
+          EOF
+
+      - name: Deploy dbt project to Snowflake
+        env:
+          DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
+        run: snow dbt deploy "$DBT_PROJECT" --source . --profiles-dir "$RUNNER_TEMP/native_profile"
+
+      - name: Run dbt project in Snowflake
+        env:
+          DBT_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).dbt_project }}
+        run: snow dbt execute "$DBT_PROJECT" build
 
       - name: List models in this deploy
         if: always()
