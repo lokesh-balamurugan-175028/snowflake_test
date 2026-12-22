@@ -70,3 +70,9 @@ environments:
       ci_database: EDH_OPS
       ci_schema: CI
       dbt_project: EDH_OPS.DBT.EDH_PROD
+
+promotion:
+  edh-dev:  ["feat/*", "fix/*"]             # placeholder: confirm which feature branches may enter dev
+  edh-qa:   ["edh-dev", "revert/edh-qa-*"]
+  edh-uat:  ["edh-qa", "revert/edh-uat-*"]
+  edh-prod: ["edh-uat", "revert/edh-prod-*"]

@@ -1,0 +1,49 @@
+# Branch flow check: a PR may only come from the source branches listed for its
+# target in ci/environments.yml under promotion:. Mark job "branch-flow" as a
+# required status check in the branch ruleset for each target branch.
+
+name: Branch flow
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [edh-dev, edh-qa, edh-uat, edh-prod]
+
+permissions:
+  contents: read
+
+jobs:
+  branch-flow:
+    runs-on: ubuntu-latest
+    steps:
+      # Read the rules from the target branch, not the PR,
+      # so a PR cannot change which sources it is allowed to come from.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet pyyaml
+      - name: Check source branch
+        env:
+          TARGET: ${{ github.event.pull_request.base.ref }}
+          SOURCE: ${{ github.event.pull_request.head.ref }}
+        run: |
+          python3 - <<'EOF'
+          import fnmatch, os, sys
+          import yaml
+
+          cfg = yaml.safe_load(open("ci/environments.yml"))
+          rules = cfg.get("promotion", {})
+          target, source = os.environ["TARGET"], os.environ["SOURCE"]
+
+          if target not in rules:
+              raise SystemExit(f"No promotion rule for target '{target}'. Add it to promotion: in environments.yml.")
+
+          allowed = rules[target]
+          if any(fnmatch.fnmatch(source, pattern) for pattern in allowed):
+              print(f"OK: {source} may merge into {target}")
+          else:
+              print(f"Blocked: {source} may not merge into {target}. Allowed sources: {', '.join(allowed)}")
+              sys.exit(1)
+          EOF
